@@ -507,6 +507,39 @@
     const current = state.orders.find(order => order.id === orderId || order.dbId === orderId);
     if (!current) return null;
 
+    const updateKeys = Object.keys(updates || {});
+    if (updateKeys.length === 1 && updateKeys[0] === 'status' && updates.status) {
+      const statusResult = await client.rpc('update_order_status', {
+        p_order_id: current.dbId,
+        p_status: updates.status
+      });
+      if (!statusResult.error) {
+        await refresh();
+        return state.orders.find(order => (current.orderGroupId && order.orderGroupId === current.orderGroupId) || order.dbId === current.dbId) || null;
+      }
+      if (!isMissingRpc(statusResult.error)) throw statusResult.error;
+
+      // Compatibility with databases that do not yet have update_order_status.
+      // Do not send product_id or sale_price, so a marketer changes status only.
+      const legacyStatusResult = await client.rpc('update_order', {
+        p_order_id: current.dbId,
+        p_client_name: null,
+        p_client_phone: null,
+        p_client_address: null,
+        p_notes: null,
+        p_status: updates.status,
+        p_product_id: null,
+        p_quantity: null,
+        p_sale_price: null,
+        p_cost_price: null
+      });
+      if (!legacyStatusResult.error) {
+        await refresh();
+        return state.orders.find(order => order.dbId === current.dbId) || groupOrders([legacyStatusResult.data])[0] || null;
+      }
+      if (!isMissingRpc(legacyStatusResult.error)) throw legacyStatusResult.error;
+    }
+
     const items = Array.isArray(updates.items) && updates.items.length
       ? updates.items
       : (current.items?.length
